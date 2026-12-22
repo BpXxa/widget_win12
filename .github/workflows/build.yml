@@ -13,16 +13,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
-
-      - name: Publish single-file EXE
-        run: dotnet publish DesktopDock/DesktopDock.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish
+      - name: Build lightweight EXE (.NET 4.8)
+        run: dotnet publish DesktopDock/DesktopDock.csproj -c Release -o ./publish
 
       - name: Upload EXE Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DesktopDock-win-x64
+          name: DesktopDock-net48
           path: ./publish/DesktopDock.exe
