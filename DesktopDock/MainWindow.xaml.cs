@@ -5,7 +5,9 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text.Json;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -15,17 +17,21 @@ using System.Windows.Media.Imaging;
 
 namespace DesktopDock
 {
+    [DataContract]
     public class TabData
     {
+        [DataMember]
         public string Name { get; set; } = "Основное";
-        public List<string> Items { get; set; } = new();
+
+        [DataMember]
+        public List<string> Items { get; set; } = new List<string>();
     }
 
     public partial class MainWindow : Window
     {
         private readonly string saveDirectory;
         private readonly string saveFile;
-        private List<TabData> tabs = new();
+        private List<TabData> tabs = new List<TabData>();
         private int activeTabIndex = 0;
 
         public MainWindow()
@@ -88,7 +94,10 @@ namespace DesktopDock
             }
         }
 
-        private void Close_Click(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
+        private void Close_Click(object sender, RoutedEventArgs e)
+        {
+            Application.Current.Shutdown();
+        }
 
         private void RenderTabs()
         {
@@ -141,7 +150,7 @@ namespace DesktopDock
                 {
                     var menu = new ContextMenu();
                     var deleteItem = new MenuItem { Header = "Удалить вкладку" };
-                    deleteItem.Click += (_, _) =>
+                    deleteItem.Click += (s, e) =>
                     {
                         tabs.RemoveAt(index);
                         if (activeTabIndex >= tabs.Count)
@@ -182,12 +191,12 @@ namespace DesktopDock
                 RenderTabs();
             }
 
-            box.KeyDown += (_, e) =>
+            box.KeyDown += (s, e) =>
             {
                 if (e.Key == Key.Enter) FinishRename(true);
                 else if (e.Key == Key.Escape) FinishRename(false);
             };
-            box.LostFocus += (_, _) => FinishRename(true);
+            box.LostFocus += (s, e) => FinishRename(true);
 
             tabBorder.Child = box;
             box.Focus();
@@ -196,13 +205,14 @@ namespace DesktopDock
 
         private void AddTab_Click(object sender, RoutedEventArgs e)
         {
-            tabs.Add(new TabData { Name = $"Вкладка {tabs.Count + 1}" });
+            tabs.Add(new TabData { Name = "Вкладка " + (tabs.Count + 1) });
             activeTabIndex = tabs.Count - 1;
             SaveData();
             RenderTabs();
             RenderItems();
 
-            if (TabsPanel.Children.LastOrDefault() is Border lastBorder)
+            var lastBorder = TabsPanel.Children.OfType<Border>().LastOrDefault();
+            if (lastBorder != null)
                 StartRenameTab(lastBorder, activeTabIndex);
         }
 
@@ -210,7 +220,8 @@ namespace DesktopDock
         {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
 
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files != null)
             {
                 var currentItems = tabs[activeTabIndex].Items;
                 foreach (var file in files)
@@ -239,102 +250,116 @@ namespace DesktopDock
         {
             if (!File.Exists(filePath) && !Directory.Exists(filePath)) return;
 
-            using Icon? sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(filePath);
-            if (sysIcon == null) return;
-
-            ImageSource imgSource = Imaging.CreateBitmapSourceFromHIcon(
-                sysIcon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-
-            var rowPanel = new StackPanel
+            using (Icon sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(filePath))
             {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
+                if (sysIcon == null) return;
 
-            var img = new System.Windows.Controls.Image
-            {
-                Source = imgSource,
-                Width = 18,
-                Height = 18,
-                Margin = new Thickness(0, 0, 8, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
+                ImageSource imgSource = Imaging.CreateBitmapSourceFromHIcon(
+                    sysIcon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
 
-            var text = new TextBlock
-            {
-                Text = Path.GetFileNameWithoutExtension(filePath),
-                Foreground = System.Windows.Media.Brushes.White,
-                FontSize = 13,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-
-            rowPanel.Children.Add(img);
-            rowPanel.Children.Add(text);
-
-            var rowBorder = new Border
-            {
-                Child = rowPanel,
-                Background = System.Windows.Media.Brushes.Transparent,
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(8, 6, 8, 6),
-                Margin = new Thickness(0, 0, 0, 2),
-                Cursor = Cursors.Hand,
-                ToolTip = filePath
-            };
-
-            rowBorder.MouseEnter += (_, _) =>
-                rowBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 255, 255, 255));
-            rowBorder.MouseLeave += (_, _) =>
-                rowBorder.Background = System.Windows.Media.Brushes.Transparent;
-
-            rowBorder.MouseLeftButtonUp += (_, e) =>
-            {
-                e.Handled = true;
-                try
+                var rowPanel = new StackPanel
                 {
-                    Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Не удалось открыть файл:\n{ex.Message}", "DesktopDock", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-            };
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
 
-            ItemsListPanel.Children.Add(rowBorder);
+                var img = new System.Windows.Controls.Image
+                {
+                    Source = imgSource,
+                    Width = 18,
+                    Height = 18,
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+
+                var text = new TextBlock
+                {
+                    Text = Path.GetFileNameWithoutExtension(filePath),
+                    Foreground = System.Windows.Media.Brushes.White,
+                    FontSize = 13,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+
+                rowPanel.Children.Add(img);
+                rowPanel.Children.Add(text);
+
+                var rowBorder = new Border
+                {
+                    Child = rowPanel,
+                    Background = System.Windows.Media.Brushes.Transparent,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    Margin = new Thickness(0, 0, 0, 2),
+                    Cursor = Cursors.Hand,
+                    ToolTip = filePath
+                };
+
+                rowBorder.MouseEnter += (s, e) =>
+                    rowBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 255, 255, 255));
+                rowBorder.MouseLeave += (s, e) =>
+                    rowBorder.Background = System.Windows.Media.Brushes.Transparent;
+
+                rowBorder.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("Не удалось открыть файл:\n" + ex.Message, "DesktopDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                };
+
+                ItemsListPanel.Children.Add(rowBorder);
+            }
         }
 
         private void SaveData()
         {
             Directory.CreateDirectory(saveDirectory);
-            var json = JsonSerializer.Serialize(tabs, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(saveFile, json);
+            var serializer = new DataContractJsonSerializer(typeof(List<TabData>));
+            using (var ms = new MemoryStream())
+            {
+                serializer.WriteObject(ms, tabs);
+                File.WriteAllText(saveFile, Encoding.UTF8.GetString(ms.ToArray()), Encoding.UTF8);
+            }
         }
 
         private void LoadData()
         {
             if (File.Exists(saveFile))
             {
-                string raw = File.ReadAllText(saveFile);
+                byte[] bytes = File.ReadAllBytes(saveFile);
                 try
                 {
-                    var loadedTabs = JsonSerializer.Deserialize<List<TabData>>(raw);
-                    if (loadedTabs != null && loadedTabs.Count > 0)
+                    var serializer = new DataContractJsonSerializer(typeof(List<TabData>));
+                    using (var ms = new MemoryStream(bytes))
                     {
-                        tabs = loadedTabs;
-                        return;
+                        var loadedTabs = serializer.ReadObject(ms) as List<TabData>;
+                        if (loadedTabs != null && loadedTabs.Count > 0)
+                        {
+                            tabs = loadedTabs;
+                            return;
+                        }
                     }
                 }
                 catch
                 {
                     try
                     {
-                        var oldPaths = JsonSerializer.Deserialize<List<string>>(raw);
-                        if (oldPaths != null)
+                        var oldSerializer = new DataContractJsonSerializer(typeof(List<string>));
+                        using (var ms = new MemoryStream(bytes))
                         {
-                            tabs = new List<TabData> { new TabData { Name = "Основное", Items = oldPaths } };
-                            SaveData();
-                            return;
+                            var oldPaths = oldSerializer.ReadObject(ms) as List<string>;
+                            if (oldPaths != null)
+                            {
+                                tabs = new List<TabData> { new TabData { Name = "Основное", Items = oldPaths } };
+                                SaveData();
+                                return;
+                            }
                         }
                     }
                     catch { }
