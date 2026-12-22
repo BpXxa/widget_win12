@@ -30,6 +30,7 @@ namespace DesktopDock
     public partial class MainWindow : Window
     {
         private readonly string saveDirectory;
+        private readonly string storageDirectory;
         private readonly string saveFile;
         private List<TabData> tabs = new List<TabData>();
         private int activeTabIndex = 0;
@@ -37,11 +38,15 @@ namespace DesktopDock
         public MainWindow()
         {
             InitializeComponent();
+            this.DragOver += Window_DragOver;
 
             saveDirectory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "DesktopDock");
+            storageDirectory = Path.Combine(saveDirectory, "Storage");
             saveFile = Path.Combine(saveDirectory, "shortcuts.json");
+
+            Directory.CreateDirectory(storageDirectory);
 
             LoadData();
             RenderTabs();
@@ -99,6 +104,30 @@ namespace DesktopDock
             Application.Current.Shutdown();
         }
 
+        private bool IsShortcutFile(string path)
+        {
+            if (!File.Exists(path)) return false;
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            return ext == ".lnk" || ext == ".url";
+        }
+
+        private void Window_DragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files != null && files.Any(IsShortcutFile))
+                {
+                    e.Effects = DragDropEffects.Move;
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+        }
+
         private void RenderTabs()
         {
             TabsPanel.Children.Clear();
@@ -149,9 +178,14 @@ namespace DesktopDock
                 if (tabs.Count > 1)
                 {
                     var menu = new ContextMenu();
-                    var deleteItem = new MenuItem { Header = "Удалить вкладку" };
+                    var deleteItem = new MenuItem { Header = "Удалить вкладку (вернуть ярлыки)" };
                     deleteItem.Click += (s, e) =>
                     {
+                        foreach (var itemPath in tabs[index].Items.ToList())
+                        {
+                            RestoreShortcutToDesktop(itemPath);
+                        }
+
                         tabs.RemoveAt(index);
                         if (activeTabIndex >= tabs.Count)
                             activeTabIndex = tabs.Count - 1;
@@ -224,15 +258,100 @@ namespace DesktopDock
             if (files != null)
             {
                 var currentItems = tabs[activeTabIndex].Items;
+                bool addedAny = false;
+
                 foreach (var file in files)
                 {
-                    if (!currentItems.Contains(file))
-                        currentItems.Add(file);
+                    // Принимаем строго только ярлыки (.lnk и .url)
+                    if (!IsShortcutFile(file)) continue;
+
+                    string storedPath = MoveShortcutToStorage(file);
+                    if (!string.IsNullOrEmpty(storedPath) && !currentItems.Contains(storedPath))
+                    {
+                        currentItems.Add(storedPath);
+                        addedAny = true;
+                    }
                 }
-                SaveData();
-                RenderItems();
+
+                if (addedAny)
+                {
+                    SaveData();
+                    RenderItems();
+                }
             }
         }
+
+        private string MoveShortcutToStorage(string filePath)
+        {
+            if (filePath.StartsWith(storageDirectory, StringComparison.OrdinalIgnoreCase))
+                return filePath;
+
+            try
+            {
+                Directory.CreateDirectory(storageDirectory);
+        private string MoveShortcutToStorage(string filePath)
+        {
+            if (filePath.StartsWith(storageDirectory, StringComparison.OrdinalIgnoreCase))
+                return filePath;
+
+            try
+            {
+                Directory.CreateDirectory(storageDirectory);
+                string ext = Path.GetExtension(filePath);
+                string fileName = Path.GetFileName(filePath);
+                string destPath = Path.Combine(storageDirectory, fileName);
+
+                int counter = 1;
+                while (File.Exists(destPath))
+                {
+                    string nameOnly = Path.GetFileNameWithoutExtension(fileName);
+                    destPath = Path.Combine(storageDirectory, nameOnly + "_" + counter + ext);
+                    counter++;
+                }
+
+                File.Move(filePath, destPath);
+                return destPath;
+            }
+            catch
+            {
+                try
+                {
+                    string destPath = Path.Combine(storageDirectory, Path.GetFileName(filePath));
+                    File.Copy(filePath, destPath, true);
+                    return destPath;
+                }
+                catch
+                {
+                    return string.Empty;
+                }
+            }
+        }
+
+        private void RestoreShortcutToDesktop(string storedPath)
+        {
+            if (!File.Exists(storedPath)) return;
+            if (!storedPath.StartsWith(storageDirectory, StringComparison.OrdinalIgnoreCase)) return;
+
+            try
+            {
+                string desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string fileName = Path.GetFileName(storedPath);
+                string destPath = Path.Combine(desktopPath, fileName);
+
+                int counter = 1;
+                while (File.Exists(destPath))
+                {
+                    string nameOnly = Path.GetFileNameWithoutExtension(fileName);
+                    string ext = Path.GetExtension(fileName);
+                    destPath = Path.Combine(desktopPath, nameOnly + "_" + counter + ext);
+                    counter++;
+                }
+
+                File.Move(storedPath, destPath);
+            }
+            catch { }
+        }
+
         private void RenderItems()
         {
             ItemsListPanel.Children.Clear();
@@ -245,10 +364,9 @@ namespace DesktopDock
                 AddRowToUI(filePath);
             }
         }
-
         private void AddRowToUI(string filePath)
         {
-            if (!File.Exists(filePath) && !Directory.Exists(filePath)) return;
+            if (!File.Exists(filePath)) return;
 
             using (Icon sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(filePath))
             {
@@ -292,7 +410,7 @@ namespace DesktopDock
                     Padding = new Thickness(8, 6, 8, 6),
                     Margin = new Thickness(0, 0, 0, 2),
                     Cursor = Cursors.Hand,
-                    ToolTip = filePath
+                    ToolTip = "ЛКМ — открыть, ПКМ — вернуть на рабочий стол"
                 };
 
                 rowBorder.MouseEnter += (s, e) =>
@@ -309,9 +427,21 @@ namespace DesktopDock
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show("Не удалось открыть файл:\n" + ex.Message, "DesktopDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        MessageBox.Show("Не удалось открыть ярлык:\n" + ex.Message, "DesktopDock", MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
                 };
+
+                var menu = new ContextMenu();
+                var restoreItem = new MenuItem { Header = "Вернуть на рабочий стол" };
+                restoreItem.Click += (s, e) =>
+                {
+                    RestoreShortcutToDesktop(filePath);
+                    tabs[activeTabIndex].Items.Remove(filePath);
+                    SaveData();
+                    RenderItems();
+                };
+                menu.Items.Add(restoreItem);
+                rowBorder.ContextMenu = menu;
 
                 ItemsListPanel.Children.Add(rowBorder);
             }
@@ -346,24 +476,7 @@ namespace DesktopDock
                         }
                     }
                 }
-                catch
-                {
-                    try
-                    {
-                        var oldSerializer = new DataContractJsonSerializer(typeof(List<string>));
-                        using (var ms = new MemoryStream(bytes))
-                        {
-                            var oldPaths = oldSerializer.ReadObject(ms) as List<string>;
-                            if (oldPaths != null)
-                            {
-                                tabs = new List<TabData> { new TabData { Name = "Основное", Items = oldPaths } };
-                                SaveData();
-                                return;
-                            }
-                        }
-                    }
-                    catch { }
-                }
+                catch { }
             }
 
             tabs = new List<TabData> { new TabData { Name = "Основное" } };
