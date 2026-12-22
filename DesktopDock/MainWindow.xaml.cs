@@ -389,3 +389,172 @@ namespace DesktopDock
             catch { }
         }
 
+        private ImageSource GetCachedIcon(string filePath)
+        {
+            if (iconCache.TryGetValue(filePath, out ImageSource cached))
+                return cached;
+
+            using (Icon sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(filePath))
+            {
+                if (sysIcon == null) return null;
+
+                IntPtr hIcon = sysIcon.Handle;
+                try
+                {
+                    BitmapSource imgSource = Imaging.CreateBitmapSourceFromHIcon(
+                        hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    imgSource.Freeze();
+                    iconCache[filePath] = imgSource;
+                    return imgSource;
+                }
+                finally
+                {
+                    DestroyIcon(hIcon);
+                }
+            }
+        }
+
+        private void RenderItems()
+        {
+            ItemsListPanel.Children.Clear();
+            var currentItems = config.Tabs[activeTabIndex].Items;
+
+            EmptyHintText.Visibility = currentItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            foreach (var filePath in currentItems)
+            {
+                AddRowToUI(filePath);
+            }
+        }
+
+        private void AddRowToUI(string filePath)
+        {
+            if (!File.Exists(filePath)) return;
+
+            ImageSource imgSource = GetCachedIcon(filePath);
+            if (imgSource == null) return;
+
+            var rowPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var img = new System.Windows.Controls.Image
+            {
+                Source = imgSource,
+                Width = 18,
+                Height = 18,
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var text = new TextBlock
+            {
+                Text = Path.GetFileNameWithoutExtension(filePath),
+                Foreground = System.Windows.Media.Brushes.White,
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+
+            rowPanel.Children.Add(img);
+            rowPanel.Children.Add(text);
+
+            var rowBorder = new Border
+            {
+                Child = rowPanel,
+                Background = System.Windows.Media.Brushes.Transparent,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 6, 8, 6),
+                Margin = new Thickness(0, 0, 0, 2),
+                Cursor = Cursors.Hand,
+                ToolTip = "ЛКМ — открыть, ПКМ — вернуть на рабочий стол"
+            };
+
+            rowBorder.MouseEnter += (s, e) =>
+                rowBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 255, 255, 255));
+            rowBorder.MouseLeave += (s, e) =>
+                rowBorder.Background = System.Windows.Media.Brushes.Transparent;
+
+            rowBorder.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                try
+                {
+                    Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Не удалось открыть ярлык:\n" + ex.Message, "DesktopDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+
+            var menu = new ContextMenu();
+            var restoreItem = new MenuItem { Header = "Вернуть на рабочий стол" };
+            restoreItem.Click += (s, e) =>
+            {
+                RestoreShortcutToDesktop(filePath);
+                iconCache.Remove(filePath);
+                config.Tabs[activeTabIndex].Items.Remove(filePath);
+                SaveData();
+                RenderItems();
+            };
+            menu.Items.Add(restoreItem);
+            rowBorder.ContextMenu = menu;
+
+            ItemsListPanel.Children.Add(rowBorder);
+        }
+
+        private void SaveData()
+        {
+            Directory.CreateDirectory(saveDirectory);
+            string tempFile = saveFile + ".tmp";
+
+            var serializer = new DataContractJsonSerializer(typeof(AppConfig));
+            using (var fs = File.Create(tempFile))
+            {
+                serializer.WriteObject(fs, config);
+            }
+
+            if (File.Exists(saveFile))
+                File.Delete(saveFile);
+
+            File.Move(tempFile, saveFile);
+        }
+
+        private void LoadData()
+        {
+            if (File.Exists(saveFile))
+            {
+                try
+                {
+                    var serializer = new DataContractJsonSerializer(typeof(AppConfig));
+                    using (var fs = File.OpenRead(saveFile))
+                    {
+                        var loaded = serializer.ReadObject(fs) as AppConfig;
+                        if (loaded != null && loaded.Tabs != null && loaded.Tabs.Count > 0)
+                        {
+                            config = loaded;
+                            return;
+                        }
+                    }
+                }
+                catch
+                {
+                    try
+                    {
+                        string backupFile = saveFile + ".bak_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                        File.Copy(saveFile, backupFile, true);
+                    }
+                    catch { }
+                }
+            }
+
+            config = new AppConfig
+            {
+                Tabs = new List<TabData> { new TabData { Name = "Основное" } }
+            };
+        }
+    }
+}
