@@ -289,14 +289,6 @@ namespace DesktopDock
             try
             {
                 Directory.CreateDirectory(storageDirectory);
-        private string MoveShortcutToStorage(string filePath)
-        {
-            if (filePath.StartsWith(storageDirectory, StringComparison.OrdinalIgnoreCase))
-                return filePath;
-
-            try
-            {
-                Directory.CreateDirectory(storageDirectory);
                 string ext = Path.GetExtension(filePath);
                 string fileName = Path.GetFileName(filePath);
                 string destPath = Path.Combine(storageDirectory, fileName);
