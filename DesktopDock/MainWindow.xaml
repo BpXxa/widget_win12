@@ -6,7 +6,6 @@
         ShowInTaskbar="False" AllowDrop="True" Drop="Window_Drop"
         Loaded="Window_Loaded" MouseLeftButtonDown="Window_MouseLeftButtonDown">
 
-    <!-- Полупрозрачная подложка в стиле Windows 11 -->
     <Border Background="#D91E1E1E" CornerRadius="14" BorderBrush="#33FFFFFF" BorderThickness="1" Padding="12">
         <Grid>
             <Grid.RowDefinitions>
