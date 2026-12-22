@@ -7,7 +7,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -27,12 +26,27 @@ namespace DesktopDock
         public List<string> Items { get; set; } = new List<string>();
     }
 
+    [DataContract]
+    public class AppConfig
+    {
+        [DataMember]
+        public double Left { get; set; } = double.NaN;
+
+        [DataMember]
+        public double Top { get; set; } = double.NaN;
+
+        [DataMember]
+        public List<TabData> Tabs { get; set; } = new List<TabData>();
+    }
+
     public partial class MainWindow : Window
     {
         private readonly string saveDirectory;
         private readonly string storageDirectory;
         private readonly string saveFile;
-        private List<TabData> tabs = new List<TabData>();
+        private readonly Dictionary<string, ImageSource> iconCache = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
+
+        private AppConfig config = new AppConfig();
         private int activeTabIndex = 0;
 
         public MainWindow()
@@ -49,6 +63,7 @@ namespace DesktopDock
             Directory.CreateDirectory(storageDirectory);
 
             LoadData();
+            RestoreWindowPosition();
             RenderTabs();
             RenderItems();
         }
@@ -57,7 +72,6 @@ namespace DesktopDock
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOACTIVATE = 0x0010;
-
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
 
@@ -70,6 +84,28 @@ namespace DesktopDock
         [DllImport("user32.dll")]
         private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        private void RestoreWindowPosition()
+        {
+            if (!double.IsNaN(config.Left) && !double.IsNaN(config.Top))
+            {
+                double maxRight = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 60;
+                double maxBottom = SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 60;
+
+                if (config.Left >= SystemParameters.VirtualScreenLeft && config.Left <= maxRight &&
+                    config.Top >= SystemParameters.VirtualScreenTop && config.Top <= maxBottom)
+                {
+                    this.Left = config.Left;
+                    this.Top = config.Top;
+                    return;
+                }
+            }
+
+            this.Left = SystemParameters.WorkArea.Right - this.Width - 24;
+            this.Top = 24;
+        }
         private void Window_Loaded(object sender, RoutedEventArgs e)
         {
             IntPtr hWnd = new WindowInteropHelper(this).Handle;
@@ -92,15 +128,25 @@ namespace DesktopDock
 
         private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (e.ButtonState == MouseButtonState.Pressed)
+            if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
             {
-                DragMove();
+                try
+                {
+                    DragMove();
+                    config.Left = this.Left;
+                    config.Top = this.Top;
+                    SaveData();
+                }
+                catch { }
                 SendToBottom();
             }
         }
 
         private void Close_Click(object sender, RoutedEventArgs e)
         {
+            config.Left = this.Left;
+            config.Top = this.Top;
+            SaveData();
             Application.Current.Shutdown();
         }
 
@@ -132,7 +178,7 @@ namespace DesktopDock
         {
             TabsPanel.Children.Clear();
 
-            for (int i = 0; i < tabs.Count; i++)
+            for (int i = 0; i < config.Tabs.Count; i++)
             {
                 int index = i;
                 bool isActive = index == activeTabIndex;
@@ -151,7 +197,7 @@ namespace DesktopDock
 
                 var tabText = new TextBlock
                 {
-                    Text = tabs[index].Name,
+                    Text = config.Tabs[index].Name,
                     Foreground = isActive ? System.Windows.Media.Brushes.White : new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 255, 255, 255)),
                     FontSize = 12,
                     FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
@@ -175,20 +221,21 @@ namespace DesktopDock
                     }
                 };
 
-                if (tabs.Count > 1)
+                if (config.Tabs.Count > 1)
                 {
                     var menu = new ContextMenu();
                     var deleteItem = new MenuItem { Header = "Удалить вкладку (вернуть ярлыки)" };
                     deleteItem.Click += (s, e) =>
                     {
-                        foreach (var itemPath in tabs[index].Items.ToList())
+                        foreach (var itemPath in config.Tabs[index].Items.ToList())
                         {
                             RestoreShortcutToDesktop(itemPath);
+                            iconCache.Remove(itemPath);
                         }
 
-                        tabs.RemoveAt(index);
-                        if (activeTabIndex >= tabs.Count)
-                            activeTabIndex = tabs.Count - 1;
+                        config.Tabs.RemoveAt(index);
+                        if (activeTabIndex >= config.Tabs.Count)
+                            activeTabIndex = config.Tabs.Count - 1;
                         SaveData();
                         RenderTabs();
                         RenderItems();
@@ -200,12 +247,11 @@ namespace DesktopDock
                 TabsPanel.Children.Add(tabBorder);
             }
         }
-
         private void StartRenameTab(Border tabBorder, int index)
         {
             var box = new TextBox
             {
-                Text = tabs[index].Name,
+                Text = config.Tabs[index].Name,
                 FontSize = 12,
                 MinWidth = 60,
                 Padding = new Thickness(2, 0, 2, 0),
@@ -219,7 +265,7 @@ namespace DesktopDock
             {
                 if (save && !string.IsNullOrWhiteSpace(box.Text))
                 {
-                    tabs[index].Name = box.Text.Trim();
+                    config.Tabs[index].Name = box.Text.Trim();
                     SaveData();
                 }
                 RenderTabs();
@@ -239,8 +285,8 @@ namespace DesktopDock
 
         private void AddTab_Click(object sender, RoutedEventArgs e)
         {
-            tabs.Add(new TabData { Name = "Вкладка " + (tabs.Count + 1) });
-            activeTabIndex = tabs.Count - 1;
+            config.Tabs.Add(new TabData { Name = "Вкладка " + (config.Tabs.Count + 1) });
+            activeTabIndex = config.Tabs.Count - 1;
             SaveData();
             RenderTabs();
             RenderItems();
@@ -257,12 +303,11 @@ namespace DesktopDock
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (files != null)
             {
-                var currentItems = tabs[activeTabIndex].Items;
+                var currentItems = config.Tabs[activeTabIndex].Items;
                 bool addedAny = false;
 
                 foreach (var file in files)
                 {
-                    // Принимаем строго только ярлыки (.lnk и .url)
                     if (!IsShortcutFile(file)) continue;
 
                     string storedPath = MoveShortcutToStorage(file);
@@ -344,132 +389,3 @@ namespace DesktopDock
             catch { }
         }
 
-        private void RenderItems()
-        {
-            ItemsListPanel.Children.Clear();
-            var currentItems = tabs[activeTabIndex].Items;
-
-            EmptyHintText.Visibility = currentItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-            foreach (var filePath in currentItems)
-            {
-                AddRowToUI(filePath);
-            }
-        }
-        private void AddRowToUI(string filePath)
-        {
-            if (!File.Exists(filePath)) return;
-
-            using (Icon sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(filePath))
-            {
-                if (sysIcon == null) return;
-
-                ImageSource imgSource = Imaging.CreateBitmapSourceFromHIcon(
-                    sysIcon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-
-                var rowPanel = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-
-                var img = new System.Windows.Controls.Image
-                {
-                    Source = imgSource,
-                    Width = 18,
-                    Height = 18,
-                    Margin = new Thickness(0, 0, 8, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-
-                var text = new TextBlock
-                {
-                    Text = Path.GetFileNameWithoutExtension(filePath),
-                    Foreground = System.Windows.Media.Brushes.White,
-                    FontSize = 13,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                };
-
-                rowPanel.Children.Add(img);
-                rowPanel.Children.Add(text);
-
-                var rowBorder = new Border
-                {
-                    Child = rowPanel,
-                    Background = System.Windows.Media.Brushes.Transparent,
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(8, 6, 8, 6),
-                    Margin = new Thickness(0, 0, 0, 2),
-                    Cursor = Cursors.Hand,
-                    ToolTip = "ЛКМ — открыть, ПКМ — вернуть на рабочий стол"
-                };
-
-                rowBorder.MouseEnter += (s, e) =>
-                    rowBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 255, 255, 255));
-                rowBorder.MouseLeave += (s, e) =>
-                    rowBorder.Background = System.Windows.Media.Brushes.Transparent;
-
-                rowBorder.MouseLeftButtonUp += (s, e) =>
-                {
-                    e.Handled = true;
-                    try
-                    {
-                        Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show("Не удалось открыть ярлык:\n" + ex.Message, "DesktopDock", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }
-                };
-
-                var menu = new ContextMenu();
-                var restoreItem = new MenuItem { Header = "Вернуть на рабочий стол" };
-                restoreItem.Click += (s, e) =>
-                {
-                    RestoreShortcutToDesktop(filePath);
-                    tabs[activeTabIndex].Items.Remove(filePath);
-                    SaveData();
-                    RenderItems();
-                };
-                menu.Items.Add(restoreItem);
-                rowBorder.ContextMenu = menu;
-
-                ItemsListPanel.Children.Add(rowBorder);
-            }
-        }
-
-        private void SaveData()
-        {
-            Directory.CreateDirectory(saveDirectory);
-            var serializer = new DataContractJsonSerializer(typeof(List<TabData>));
-            using (var fs = File.Create(saveFile))
-            {
-                serializer.WriteObject(fs, tabs);
-            }
-        }
-
-        private void LoadData()
-        {
-            if (File.Exists(saveFile))
-            {
-                try
-                {
-                    var serializer = new DataContractJsonSerializer(typeof(List<TabData>));
-                    using (var fs = File.OpenRead(saveFile))
-                    {
-                        var loadedTabs = serializer.ReadObject(fs) as List<TabData>;
-                        if (loadedTabs != null && loadedTabs.Count > 0)
-                        {
-                            tabs = loadedTabs;
-                            return;
-                        }
-                    }
-                }
-                catch { }
-            }
-
-            tabs = new List<TabData> { new TabData { Name = "Основное" } };
-        }
-    }
-}
