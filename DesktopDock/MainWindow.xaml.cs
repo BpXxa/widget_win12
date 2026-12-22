@@ -443,10 +443,9 @@ namespace DesktopDock
         {
             Directory.CreateDirectory(saveDirectory);
             var serializer = new DataContractJsonSerializer(typeof(List<TabData>));
-            using (var ms = new MemoryStream())
+            using (var fs = File.Create(saveFile))
             {
-                serializer.WriteObject(ms, tabs);
-                File.WriteAllText(saveFile, Encoding.UTF8.GetString(ms.ToArray()), Encoding.UTF8);
+                serializer.WriteObject(fs, tabs);
             }
         }
 
@@ -454,13 +453,12 @@ namespace DesktopDock
         {
             if (File.Exists(saveFile))
             {
-                byte[] bytes = File.ReadAllBytes(saveFile);
                 try
                 {
                     var serializer = new DataContractJsonSerializer(typeof(List<TabData>));
-                    using (var ms = new MemoryStream(bytes))
+                    using (var fs = File.OpenRead(saveFile))
                     {
-                        var loadedTabs = serializer.ReadObject(ms) as List<TabData>;
+                        var loadedTabs = serializer.ReadObject(fs) as List<TabData>;
                         if (loadedTabs != null && loadedTabs.Count > 0)
                         {
                             tabs = loadedTabs;
